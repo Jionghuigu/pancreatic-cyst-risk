@@ -13,10 +13,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 STAGE_1_DIR = BASE_DIR / "saved_model-low-vs-intermediate" / "saved_model"
 STAGE_2_DIR = BASE_DIR / "saved_model-intermediate-vs-high" / "saved_model"
 
-# 基于验证集 ROC 曲线的 Youden 指数最优截断值。
-# 推断时保留完整精度；页面仅对显示值做四舍五入。
-STAGE1_THRESHOLD = 0.4997474462247209
-STAGE2_THRESHOLD = 0.4035828737312908
+# Cut-offs derived in the training cohort (n=231) by the maximum-sensitivity
+# criterion and locked; not recalculated in either validation cohort.
+STAGE1_THRESHOLD = 0.3105
+STAGE2_THRESHOLD = 0.1840
 
 
 @dataclass(frozen=True)
@@ -63,6 +63,8 @@ def predict_probability(bundle: ModelBundle, entered_values: dict[str, float]) -
 
     scaled = bundle.scaler.transform(full_row)
     selected = bundle.selector.transform(scaled)
+    # Class 1 denotes the higher-risk management category at each node:
+    # Node 1 = intermediate/high risk; Node 2 = high risk.
     probability = bundle.model.predict_proba(selected)[0, 1]
     return float(np.clip(probability, 0.0, 1.0))
 

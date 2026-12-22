@@ -1,9 +1,38 @@
-"""页面内容数据：变量字典、分组定义、字段判读提示、范围提醒阈值。
+"""页面内容数据：应用标识、管理分层定义、变量字典、分组定义、字段判读提示、范围提醒阈值。
 
 所有 feature 字符串必须与模型包 selected_features.pkl 逐字符一致
 （注意 "Lesion enhancement " 末尾有一个空格），
 tests/test_content.py::test_features_match_model_bundles 会做交叉校验。
 """
+
+APP_NAME = "PCL-Risk-ML"
+
+DISCLAIMER_EN = (
+    "This tool is intended for investigational use only. It is not a medical "
+    "device, has not been cleared or approved by any regulatory authority, and "
+    "is not intended to guide clinical decisions."
+)
+
+DISCLAIMER_ZH = (
+    "本工具仅供科研用途，非医疗器械，未经任何监管机构批准或认证，不用于指导临床决策。"
+)
+
+RUNTIME_ENV = "Python 3.13.13; LightGBM 4.6.0; scikit-learn 1.8.0"
+
+# 2018 欧洲循证指南推荐的管理分层标签（低危 / 中危 / 高危）
+MANAGEMENT_CATEGORIES: dict[str, str] = {
+    "low": "低危",
+    "intermediate": "中危",
+    "high": "高危",
+    "intermediate_high": "中/高危",
+}
+
+MANAGEMENT_CATEGORIES_EN: dict[str, str] = {
+    "low": "Low risk",
+    "intermediate": "Intermediate risk",
+    "high": "High risk",
+    "intermediate_high": "Intermediate/high risk",
+}
 
 # 分类变量编码字典（已与建模数据字典核对一致）
 CODED_OPTIONS: dict[str, dict[int, str]] = {
