@@ -6,14 +6,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import streamlit as st
 
 from core.content import (
+    APP_NAME,
     CODED_OPTIONS,
     CODED_OPTIONS_EN,
+    DISCLAIMER_EN,
+    DISCLAIMER_ZH,
     FEATURE_DISPLAY_NAMES,
     FEATURE_DISPLAY_NAMES_EN,
     FIELD_HELP,
     FIELD_HELP_EN,
+    MANAGEMENT_CATEGORIES,
+    MANAGEMENT_CATEGORIES_EN,
     RANGE_LIMITS,
     REUSED_STAGE2_FEATURES,
+    RUNTIME_ENV,
     SLIDER_HINTS,
     SLIDER_HINTS_EN,
     SLIDER_LIMITS,
@@ -30,7 +36,7 @@ from core.models import (
 from core.theme import inject_theme
 
 st.set_page_config(
-    page_title="胰腺囊性病灶风险分层智能预测模型",
+    page_title=APP_NAME,
     page_icon=":material/clinical_notes:",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -44,6 +50,10 @@ IS_EN = LANGUAGE == "English"
 
 def tr(zh, en):
     return en if IS_EN else zh
+
+
+def category_label(key):
+    return (MANAGEMENT_CATEGORIES_EN if IS_EN else MANAGEMENT_CATEGORIES)[key]
 
 
 def field_label(field):
@@ -73,16 +83,32 @@ def change_callback(key):
     return invalidate_stage1 if key.startswith("s1_") else invalidate_stage2
 
 
+STAGE1_FIELD_KEYS = [field["key"] for group in STAGE1_GROUPS for field in group["fields"]]
+STAGE2_FIELD_KEYS = [field["key"] for group in STAGE2_GROUPS for field in group["fields"]]
+LOCALIZED_OPTION_KEYS = [
+    field["key"]
+    for group in STAGE1_GROUPS + STAGE2_GROUPS
+    for field in group["fields"]
+    if field["kind"] in {"binary", "coded"}
+]
+
+
 def sync_number_to_slider(input_key, slider_max):
     value = st.session_state.get(input_key)
-    if value is not None:
-        st.session_state[f"{input_key}_slider"] = min(float(value), float(slider_max))
+    st.session_state[f"{input_key}_slider"] = min(float(value), float(slider_max)) if value is not None else 0.0
     change_callback(input_key)()
 
 
 def sync_slider_to_number(input_key):
     st.session_state[input_key] = float(st.session_state[f"{input_key}_slider"])
     change_callback(input_key)()
+
+
+def sync_widgets_on_language_change():
+    """语言切换时重发单选/下拉组件值，确保前端立即同步新语言选项文案与选中态。"""
+    for key in LOCALIZED_OPTION_KEYS:
+        if key in st.session_state and st.session_state[key] is not None:
+            st.session_state[key] = st.session_state[key]
 
 
 def binary_input(label, key, help_text=None):
@@ -230,17 +256,18 @@ def threshold_text(threshold):
     return f"{threshold:.2%}"
 
 
-def result_panel(level, title, copy, probability, probability_label, threshold):
+def result_panel(level, kicker, title, copy, probability, probability_label, threshold):
     threshold_label = threshold_text(threshold)
+    cutoff_text = tr(f"最大敏感度切点 {threshold_label}", f"Maximum-sensitivity cut-off {threshold_label}")
     st.markdown(
         f"""
         <div class="result-shell {level}">
-            <div class="result-kicker">{tr("评估结果", "Assessment result")}</div>
+            <div class="result-kicker">{kicker}</div>
             <div class="result-title">{title}</div>
             <div class="result-copy">{copy}</div>
-            <div class="prob-row"><span>{probability_label}</span><span class="prob-value">{probability:.1%}</span></div>
-            <div class="meter"><span style="width:{probability * 100:.1f}%"></span><i style="left:{threshold * 100:.6f}%" title="{tr(f"Youden 阈值 {threshold_label}", f"Youden threshold: {threshold_label}")}"></i></div>
-            <div class="meter-scale"><span>0</span><strong>{tr(f"Youden 阈值 {threshold_label}", f"Youden threshold {threshold_label}")}</strong><span>100%</span></div>
+            <div class="prob-row"><span>{probability_label}</span><span class="prob-value">{probability:.2%}</span></div>
+            <div class="meter"><span style="width:{probability * 100:.2f}%"></span><i style="left:{threshold * 100:.6f}%" title="{cutoff_text}"></i></div>
+            <div class="meter-scale"><span>0</span><strong>{cutoff_text}</strong><span>100%</span></div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -259,9 +286,15 @@ def result_summary(title, items):
 
 
 def reset_assessment():
-    for key in list(st.session_state):
-        if key.startswith(("s1_", "s2_")) or key in {"stage1_probability", "stage2_probability"}:
-            del st.session_state[key]
+    """显式将第一阶段组件设为初始空值并重置滑块，确保前端 DOM 同步清空。"""
+    for key in STAGE1_FIELD_KEYS:
+        st.session_state[key] = None
+    for key in SLIDER_LIMITS:
+        st.session_state[f"{key}_slider"] = 0.0
+    for key in STAGE2_FIELD_KEYS:
+        st.session_state.pop(key, None)
+    st.session_state.pop("stage1_probability", None)
+    st.session_state.pop("stage2_probability", None)
 
 
 def workflow_strip(stage1_probability, stage2_probability):
@@ -277,7 +310,7 @@ def workflow_strip(stage1_probability, stage2_probability):
     items = [
         ("01", tr("初筛", "Screening"), tr("完成 9 项基础变量", "Complete 9 baseline variables")),
         ("02", tr("精细分层", "Refinement"), tr("8 项变量，4 项自动沿用", "8 variables, 4 carried forward")),
-        ("03", tr("结果", "Result"), tr("形成三级风险倾向", "Generate a three-tier result")),
+        ("03", tr("结果", "Result"), tr("输出管理分层（低/中/高危）", "Assign management category")),
     ]
     cards = [
         f'<div class="workflow-step {state}"><span>{number}</span><strong>{title}</strong><small>{copy}</small></div>'
@@ -356,7 +389,8 @@ except Exception as exc:
 brand_col, language_col = st.columns([4, 1.5], vertical_alignment="center")
 with brand_col:
     st.markdown(
-        '<div class="brandline"><span class="brandmark">PG</span><span>PanGrade clinical research</span></div>',
+        f'<div class="brandline"><span class="brandmark">PCL</span>'
+        f'<span>{APP_NAME} · {tr("胰腺囊性病灶两阶段风险分层", "Two-stage risk stratification of pancreatic cystic lesions")}</span></div>',
         unsafe_allow_html=True,
     )
 with language_col:
@@ -367,11 +401,22 @@ with language_col:
         horizontal=True,
         key="ui_language",
         label_visibility="collapsed",
+        on_change=sync_widgets_on_language_change,
     )
 
 st.markdown(
-    f'<div class="page-kicker">{tr("临床辅助评估", "Clinical decision support")}</div>'
-    f'<div class="page-title{" english" if IS_EN else ""}">{tr("胰腺囊性病灶风险分层智能预测模型", "Multimodal machine learning for risk stratification of pancreatic cystic lesions")}</div>',
+    f'<div class="page-kicker">{tr("指南推荐的管理分层", "Guideline-recommended management category")}</div>'
+    f'<div class="page-title{" english" if IS_EN else ""}">{APP_NAME}</div>'
+    f'<div class="page-copy">{tr("面向胰腺囊性病灶的两阶段管理分层模型（低危 / 中危 / 高危），基于 2018 欧洲循证指南管理分类定义。", "Two-stage risk stratification of pancreatic cystic lesions into guideline-recommended management categories (low risk, intermediate risk, high risk) based on the 2018 European evidence-based guideline.")}</div>',
+    unsafe_allow_html=True,
+)
+
+notice_zh = "" if IS_EN else f'<span class="notice-zh">{DISCLAIMER_ZH}</span>'
+st.markdown(
+    f'<div class="research-notice">'
+    f'<strong>{tr("研究用途声明 · Investigational use only", "Investigational use only")}</strong>'
+    f'<div class="notice-body"><span>{DISCLAIMER_EN}</span>{notice_zh}</div>'
+    f'</div>',
     unsafe_allow_html=True,
 )
 
@@ -487,7 +532,7 @@ if stage1_probability is None:
     with result_col:
         st.markdown(
             f'<div class="empty-result"><span>01</span><strong>{tr("等待初筛资料", "Awaiting screening data")}</strong>'
-            f'<p>{tr("完成左侧 9 项后运行第一阶段。系统会在这里显示概率、判定依据和下一步。", "Complete the 9 fields on the left and run Stage 1. Probability, decision basis, and the next step will appear here.")}</p>'
+            f'<p>{tr("完成左侧 9 项后运行第一阶段。系统会在这里显示预测概率、所属管理分层和下一步。", "Complete the 9 fields on the left and run Stage 1. Predicted probability, management category, and the next step will appear here.")}</p>'
             f'<div class="prep-list"><div><b>5</b><em>{tr("影像学特征", "Imaging features")}</em></div>'
             f'<div><b>3</b><em>{tr("实验室指标", "Laboratory tests")}</em></div><div><b>1</b><em>{tr("病史信息", "Medical history")}</em></div></div></div>',
             unsafe_allow_html=True,
@@ -495,68 +540,98 @@ if stage1_probability is None:
         result_summary(
             tr("结果如何形成", "How the result is generated"),
             [
-                (tr("第一阶段", "Stage 1"), tr("低级别 vs 中/高级别", "Low vs intermediate/high grade")),
-                (tr("分流条件", "Decision rule"), tr(f"模型概率 ≥ Youden 阈值 {threshold_text(STAGE1_THRESHOLD)}", f"Model probability ≥ Youden threshold {threshold_text(STAGE1_THRESHOLD)}")),
-                (tr("结果状态", "Result status"), tr("尚未计算", "Not calculated")),
+                (tr("第一阶段", "Stage 1"), tr("低危 vs 中/高危", "Low vs intermediate/high risk")),
+                (tr("分流切点", "Cut-off rule"), tr(f"预测概率 ≥ 最大敏感度切点 {threshold_text(STAGE1_THRESHOLD)}", f"Predicted probability ≥ maximum-sensitivity cut-off {threshold_text(STAGE1_THRESHOLD)}")),
+                (tr("输出定义", "Output"), tr("指南推荐的管理分层（低危 / 中危 / 高危）", "Guideline-recommended management category")),
+                (tr("结果状态", "Status"), tr("尚未计算", "Not calculated")),
             ],
         )
 elif stage1_probability < STAGE1_THRESHOLD:
     with result_col:
+        low_category = category_label("low")
         result_panel(
-            "low", tr("倾向低级别", "Low-grade tendency"),
+            "low",
+            tr("管理分层结果", "Management category"),
+            low_category,
             tr(
-                "第一阶段未达到进入精细分层的阈值，本次评估在此结束。请结合影像、实验室检查及病理意见综合判断。",
-                "Stage 1 did not reach the threshold for refined stratification. Interpret this result with imaging, laboratory findings, and pathology.",
+                "第一阶段预测概率低于最大敏感度切点，当前归入低危管理分层，无需进入第二阶段。本结果仅供科研参考。",
+                "Stage 1 predicted probability is below the maximum-sensitivity cut-off; assigned to the low-risk management category (Stage 2 not required). For investigational use only.",
             ),
-            stage1_probability, tr("中/高级别模型概率", "Intermediate/high-grade probability"), STAGE1_THRESHOLD,
+            stage1_probability,
+            tr("中/高危预测概率", "Predicted probability (intermediate/high risk)"),
+            STAGE1_THRESHOLD,
         )
         result_summary(
             tr("评估摘要", "Assessment summary"),
             [
+                (tr("所属管理分层", "Management category"), low_category),
+                (tr("预测概率", "Predicted probability"), f"{stage1_probability:.2%}"),
+                (tr("判定依据", "Decision basis"), f"{stage1_probability:.2%} < {threshold_text(STAGE1_THRESHOLD)}"),
                 (tr("流程进度", "Progress"), tr("第一阶段已完成", "Stage 1 completed")),
-                (tr("判定依据", "Decision basis"), f"{stage1_probability:.1%} < {threshold_text(STAGE1_THRESHOLD)}"),
-                (tr("下一步", "Next step"), tr("结合完整临床证据综合判断", "Interpret with the complete clinical evidence")),
             ],
         )
 else:
     with result_col:
         result_panel(
-            "mid", tr("进入第二阶段", "Proceed to Stage 2"),
-            tr("第一阶段达到分流条件。第二阶段将自动沿用 4 项已填资料，再补充 4 项即可完成精细分层。", "Stage 1 met the decision rule. Stage 2 carries forward 4 entered values; complete 4 additional values for refined stratification."),
-            stage1_probability, tr("中/高级别模型概率", "Intermediate/high-grade probability"), STAGE1_THRESHOLD,
+            "mid",
+            tr("第一阶段结果", "Stage 1 result"),
+            tr("中/高危 · 进入第二阶段", "Intermediate/high risk · Proceed to Stage 2"),
+            tr(
+                "第一阶段预测概率达到最大敏感度切点。第二阶段将自动沿用 4 项已填资料，再补充 4 项即可区分中危与高危管理分层。",
+                "Stage 1 predicted probability reached the maximum-sensitivity cut-off. Stage 2 carries forward 4 entered values; complete 4 additional values to distinguish intermediate vs high risk.",
+            ),
+            stage1_probability,
+            tr("中/高危预测概率", "Predicted probability (intermediate/high risk)"),
+            STAGE1_THRESHOLD,
         )
         if stage2_probability is not None:
             if stage2_probability >= STAGE2_THRESHOLD:
+                final_category = category_label("high")
                 result_panel(
-                    "high", tr("倾向高级别", "High-grade tendency"),
-                    tr("第二阶段达到高级别分类阈值。请结合病理意见及多学科讨论综合判断。", "Stage 2 reached the high-grade threshold. Interpret with pathology and multidisciplinary review."),
-                    stage2_probability, tr("高级别模型概率", "High-grade probability"), STAGE2_THRESHOLD,
+                    "high",
+                    tr("最终管理分层", "Final management category"),
+                    final_category,
+                    tr(
+                        "第二阶段预测概率达到高危最大敏感度切点，当前归入高危管理分层。本结果仅供科研参考，不用于指导临床决策。",
+                        "Stage 2 predicted probability reached the maximum-sensitivity cut-off; assigned to the high-risk management category. For investigational use only; not intended to guide clinical decisions.",
+                    ),
+                    stage2_probability,
+                    tr("高危预测概率", "Predicted probability (high risk)"),
+                    STAGE2_THRESHOLD,
                 )
-                final_relation = f"{stage2_probability:.1%} ≥ {threshold_text(STAGE2_THRESHOLD)}"
-                final_level = tr("高级别倾向", "High-grade tendency")
+                final_relation = f"{stage2_probability:.2%} ≥ {threshold_text(STAGE2_THRESHOLD)}"
             else:
+                final_category = category_label("intermediate")
                 result_panel(
-                    "mid", tr("倾向中级别", "Intermediate-grade tendency"),
-                    tr("第二阶段未达到高级别分类阈值。仍需结合完整临床证据综合判断。", "Stage 2 did not reach the high-grade threshold. Interpret with the complete clinical evidence."),
-                    stage2_probability, tr("高级别模型概率", "High-grade probability"), STAGE2_THRESHOLD,
+                    "mid",
+                    tr("最终管理分层", "Final management category"),
+                    final_category,
+                    tr(
+                        "第二阶段预测概率低于高危最大敏感度切点，当前归入中危管理分层。本结果仅供科研参考，不用于指导临床决策。",
+                        "Stage 2 predicted probability is below the maximum-sensitivity cut-off; assigned to the intermediate-risk management category. For investigational use only; not intended to guide clinical decisions.",
+                    ),
+                    stage2_probability,
+                    tr("高危预测概率", "Predicted probability (high risk)"),
+                    STAGE2_THRESHOLD,
                 )
-                final_relation = f"{stage2_probability:.1%} < {threshold_text(STAGE2_THRESHOLD)}"
-                final_level = tr("中级别倾向", "Intermediate-grade tendency")
+                final_relation = f"{stage2_probability:.2%} < {threshold_text(STAGE2_THRESHOLD)}"
             result_summary(
                 tr("最终摘要", "Final summary"),
                 [
-                    (tr("流程进度", "Progress"), tr("两阶段已完成", "Both stages completed")),
+                    (tr("最终管理分层", "Final management category"), final_category),
+                    (tr("第二阶段预测概率", "Stage 2 predicted probability"), f"{stage2_probability:.2%}"),
                     (tr("判定依据", "Decision basis"), final_relation),
-                    (tr("最终分层", "Final stratification"), final_level),
-                    (tr("下一步", "Next step"), tr("结合病理意见及多学科讨论", "Interpret with pathology and multidisciplinary review")),
+                    (tr("第一阶段预测概率", "Stage 1 predicted probability"), f"{stage1_probability:.2%} (≥ {threshold_text(STAGE1_THRESHOLD)})"),
+                    (tr("流程进度", "Progress"), tr("两阶段已完成", "Both stages completed")),
                 ],
             )
         else:
             result_summary(
                 tr("待完成项目", "Pending items"),
                 [
-                    (tr("流程进度", "Progress"), tr("第一阶段已完成", "Stage 1 completed")),
-                    (tr("判定依据", "Decision basis"), f"{stage1_probability:.1%} ≥ {threshold_text(STAGE1_THRESHOLD)}"),
+                    (tr("当前管理分层", "Current category"), tr("中/高危（待第二阶段细分）", "Intermediate/high risk (pending Stage 2)")),
+                    (tr("第一阶段预测概率", "Stage 1 predicted probability"), f"{stage1_probability:.2%}"),
+                    (tr("判定依据", "Decision basis"), f"{stage1_probability:.2%} ≥ {threshold_text(STAGE1_THRESHOLD)}"),
                     (tr("已自动沿用", "Carried forward"), tr("形态、胰管扩张、病灶强化、壁结节强化", "Shape, duct dilation, lesion enhancement, and mural nodule enhancement")),
                     (tr("需要补充", "Required fields"), tr("年龄、糖尿病、回声、边缘", "Age, diabetes, echo, and margin")),
                     (tr("下一步", "Next step"), tr("完成第二阶段精细分层", "Complete Stage 2 refined stratification")),
@@ -572,8 +647,8 @@ st.markdown('<div class="interpretation-space"></div>', unsafe_allow_html=True)
 with st.expander(tr("模型说明与变量重要性", "Model information and variable importance"), expanded=False):
     st.caption(
         tr(
-            "重要性表示变量在各自模型中的相对贡献，仅限同一模型内部比较，不代表因果关系或风险方向。",
-            "Importance reflects relative contribution within each model. It does not indicate causality or the direction of risk.",
+            f"两个结点的最大敏感度切点（{threshold_text(STAGE1_THRESHOLD)} 与 {threshold_text(STAGE2_THRESHOLD)}）均由训练队列（n=231）导出并锁定，不在验证队列重算；类别 1 表示各结点的较高风险管理分层（第一阶段为中/高危，第二阶段为高危）。变量重要性仅限同一模型内部比较，不代表因果关系或风险方向。",
+            f"Maximum-sensitivity cut-offs ({threshold_text(STAGE1_THRESHOLD)} and {threshold_text(STAGE2_THRESHOLD)}) were derived in the training cohort (n=231) and locked without recalculation in validation cohorts. Class 1 denotes the higher-risk management category at each node (Node 1: intermediate/high risk; Node 2: high risk). Importance reflects relative contribution within each model only.",
         )
     )
     imp_left, imp_right = st.columns(2, gap="large")
@@ -597,3 +672,11 @@ with st.expander(tr("模型说明与变量重要性", "Model information and var
             height=340,
             color="#21745b",
         )
+
+st.markdown(
+    f'<div class="footerline">'
+    f'<span><strong>{APP_NAME}</strong> · {tr("仅限科研用途", "Investigational use only")}</span>'
+    f'<span>{tr("运行环境", "Runtime environment")}: {RUNTIME_ENV}</span>'
+    f'</div>',
+    unsafe_allow_html=True,
+)
