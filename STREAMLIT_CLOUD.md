@@ -6,6 +6,7 @@
 app.py
 requirements.txt
 README.md
+README.zh-CN.md
 STREAMLIT_CLOUD.md
 .streamlit/config.toml
 core/
